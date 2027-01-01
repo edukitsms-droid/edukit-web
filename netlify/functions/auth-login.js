@@ -17,7 +17,13 @@ exports.handler = async (event) => {
 
   const r = await sb('/auth/v1/token?grant_type=password', { method: 'POST', key: ANON, body: { email, password: b.password } });
   await rpc('login_record', { p_email: email, p_ip: addr, p_ok: r.ok });
-  if (!r.ok || !r.data || !r.data.access_token) return json(401, { error: 'Wrong email or password.' });   // same message for unknown email and wrong password
+  if (!r.ok || !r.data || !r.data.access_token) {
+    const code = r.data && (r.data.error_code || r.data.code), msg = r.data && (r.data.msg || r.data.message || r.data.error_description || r.data.error);
+    // Setup problems (bad API key, Supabase down) must not look like a wrong password.
+    if (r.status >= 500 || r.status === 401 || r.status === 403 || code === 'invalid_api_key') return json(502, { error: 'Sign-in service problem (' + r.status + '): ' + String(msg || 'check SUPABASE_URL and the keys').slice(0, 160) });
+    if (code === 'email_not_confirmed') return json(401, { error: 'This email is not confirmed yet. In Supabase open Authentication > Users and confirm it, or use the link in your invite email.' });
+    return json(401, { error: 'Wrong email or password.' });   // same message for unknown email and wrong password
+  }   // same message for unknown email and wrong password
   const { access_token, refresh_token, expires_in } = r.data;
   return json(200, { access_token, refresh_token, expires_in });
 };
