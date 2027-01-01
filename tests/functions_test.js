@@ -1,0 +1,41 @@
+// Runs the Netlify Functions against a fake Supabase / Brevo (mocked fetch) to catch logic and runtime errors.
+process.env.SUPABASE_URL = 'https://x.supabase.co'; process.env.SUPABASE_ANON_KEY = 'anon'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'service'; process.env.BREVO_API_KEY = 'b'; process.env.BREVO_SENDER_EMAIL = 's@s.co'; process.env.SITE_URL = 'https://site.test';
+const calls = []; let locked = false, passOk = true;
+const jwt = (aal) => 'h.' + Buffer.from(JSON.stringify({ aal })).toString('base64url') + '.s';
+global.fetch = async (url, o = {}) => {
+  const u = String(url), body = o.body ? JSON.parse(o.body) : null; calls.push([o.method || 'GET', u.replace('https://x.supabase.co', ''), body]);
+  const R = (d, ok = true, st = 200) => ({ ok, status: st, text: async () => JSON.stringify(d), json: async () => d });
+  if (u.includes('/rpc/hit_rate_limit')) return R(true); if (u.includes('/rpc/login_locked')) return R(locked); if (u.includes('/rpc/login_record')) return R(null);
+  if (u.includes('grant_type=password')) return passOk ? R({ access_token: 'at', refresh_token: 'rt', expires_in: 3600, user: {} }) : R({ error: 'bad' }, false, 400);
+  if (u.endsWith('/auth/v1/user')) return R({ id: 'u1' });
+  if (u.includes('/rest/v1/profiles?id=eq.u1')) return R([{ id: 'u1', role: 'admin', school_id: 's1', rights: [], full_name: 'Ad', email: 'a@x.co' }]);
+  if (u.includes('/rest/v1/schools?id=eq.s1')) return R([{ id: 's1', name: 'School One', require_mfa: false, active: true, currency: 'NGN' }]);
+  if (u.includes('/rest/v1/students?id=in')) return R([{ id: '11111111-1111-1111-1111-111111111111' }]);
+  if (u.includes('/auth/v1/admin/users')) return R({ id: 'new1' });
+  if (u.includes('generate_link')) return R({ action_link: 'https://x.supabase.co/auth/v1/verify?token=t' });
+  if (u.includes('api.brevo.com')) return R({ messageId: 'm' });
+  if (u.includes('v_student_balances')) return R([{ student_id: '11111111-1111-1111-1111-111111111111', first_name: 'Ada', last_name: 'O', balance: 5000, class_id: null }]);
+  if (u.includes('/rest/v1/students?school_id')) return R([{ id: '11111111-1111-1111-1111-111111111111', family_id: 'f1' }]);
+  if (u.includes('/rest/v1/families')) return R([{ id: 'f1', father_email: 'dad@x.co', mother_email: null, guardian_email: null }]);
+  if (u.includes('parent_students')) return R([]);
+  return R([]);
+};
+const ev = (m, body, h = {}) => ({ httpMethod: m, body: body ? JSON.stringify(body) : null, headers: { 'x-nf-client-connection-ip': '1.1.1.1', ...h }, queryStringParameters: {} });
+const eq = (a, b, l) => { if (a !== b) { console.log('FAIL', l, 'got', a, 'expected', b); process.exitCode = 1; } else console.log('ok  ', l); };
+(async () => {
+  const login = require('../netlify/functions/auth-login').handler, inv = require('../netlify/functions/invite-user').handler, mail = require('../netlify/functions/send-email').handler, cfg = require('../netlify/functions/config').handler;
+  eq((await cfg()).statusCode, 200, 'config');
+  eq((await login(ev('POST', { email: 'a@x.co', password: 'pw' }))).statusCode, 200, 'login ok');
+  passOk = false; const bad = await login(ev('POST', { email: 'a@x.co', password: 'nope' })); eq(bad.statusCode, 401, 'wrong password 401'); eq(JSON.parse(bad.body).error, 'Wrong email or password.', 'generic error message');
+  locked = true; eq((await login(ev('POST', { email: 'a@x.co', password: 'pw' }))).statusCode, 429, 'locked out -> 429 (password never checked)'); eq(calls.filter((c) => c[1].includes('grant_type=password')).length, 2, 'no password call while locked');
+  eq((await login(ev('GET'))).statusCode, 405, 'login GET refused'); eq((await login(ev('POST', { email: 'bad', password: 'x' }))).statusCode, 400, 'bad email 400');
+  const H = { authorization: 'Bearer ' + jwt('aal1') };
+  eq((await inv(ev('POST', { email: 'p@x.co', full_name: 'Par Ent', role: 'parent', student_ids: ['11111111-1111-1111-1111-111111111111'] }))).statusCode, 401, 'invite without token 401');
+  const r = await inv(ev('POST', { email: 'p@x.co', full_name: 'Par Ent', role: 'parent', student_ids: ['11111111-1111-1111-1111-111111111111'] }, H)); eq(r.statusCode, 200, 'invite parent'); eq(JSON.parse(r.body).emailed, true, 'invite emailed');
+  eq((await inv(ev('POST', { email: 'p@x.co', full_name: 'X Y', role: 'owner' }, H))).statusCode, 400, 'cannot invite role owner');
+  eq((await inv(ev('POST', { email: 'p@x.co', full_name: 'X Y', role: 'parent', student_ids: [] }, H))).statusCode, 400, 'parent needs a student');
+  const m = await mail(ev('POST', { template: 'fee_reminder', student_ids: ['11111111-1111-1111-1111-111111111111'] }, H)); eq(m.statusCode, 200, 'fee reminder'); eq(JSON.parse(m.body).sent, 1, 'fee reminder sent to 1 parent');
+  const brevo = calls.filter((c) => c[1].includes('brevo')); eq(brevo.length >= 2, true, 'Brevo called');
+  eq((await mail(ev('POST', { template: 'nope' }, H))).statusCode, 400, 'unknown template 400');
+  const leaked = JSON.stringify(calls).includes('service') && calls.filter((c) => c[1].includes('brevo')).some((c) => JSON.stringify(c).includes('service')); eq(leaked, false, 'service key never sent to Brevo');
+})();
