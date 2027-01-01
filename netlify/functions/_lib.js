@@ -12,10 +12,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const isEmail = (s) => typeof s === 'string' && s.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
 const configured = () => SB && SRV && ANON;
 
+// New-style keys (sb_publishable_/sb_secret_) are not JWTs and must be sent only in the apikey header.
+const authHeader = (t) => (String(t).startsWith('eyJ') ? { Authorization: 'Bearer ' + t } : {});
+
 async function sb(path, { method = 'GET', body, key = SRV, token, headers } = {}) {
   const res = await fetch(SB + path, {
     method,
-    headers: { apikey: key, Authorization: 'Bearer ' + (token || key), 'Content-Type': 'application/json', ...(headers || {}) },
+   headers: { apikey: key, ...authHeader(token || key), 'Content-Type': 'application/json', ...(headers || {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
