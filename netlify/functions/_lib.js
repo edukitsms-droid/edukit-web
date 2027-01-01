@@ -4,9 +4,11 @@
 // create the file netlify/functions/_secrets.js (see _secrets.example.js) in your PRIVATE repository instead.
 let FILE = {}; try { FILE = require('./_secrets.js'); } catch { /* no file: use environment variables only */ }
 const env = (k) => process.env[k] || FILE[k] || '';
-const SB = env('SUPABASE_URL').replace(/\/$/, '');
-const SRV = env('SUPABASE_SERVICE_ROLE_KEY');
-const ANON = env('SUPABASE_ANON_KEY');
+// Keep only the address part (https://xxxx.supabase.co) even if something like /rest/v1/ was pasted after it.
+const cleanUrl = (u) => { try { const x = new URL(String(u).trim()); return x.origin; } catch { return String(u).trim().replace(/\/+$/, ''); } };
+const SB = cleanUrl(env('SUPABASE_URL'));
+const SRV = env('SUPABASE_SERVICE_ROLE_KEY').trim();
+const ANON = env('SUPABASE_ANON_KEY').trim();
 const SITE = (env('SITE_URL') || process.env.URL || '').replace(/\/$/, '');
 
 const SEC_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
