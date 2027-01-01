@@ -1,9 +1,13 @@
 // Shared helpers for the Netlify Functions. No npm packages needed (Node 18+ has fetch).
 // Secrets come ONLY from Netlify environment variables - they never reach the browser.
-const SB = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const SRV = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const ANON = process.env.SUPABASE_ANON_KEY || '';
-const SITE = (process.env.SITE_URL || process.env.URL || '').replace(/\/$/, '');
+// Settings come from Netlify environment variables. If your Netlify plan does not let you set them,
+// create the file netlify/functions/_secrets.js (see _secrets.example.js) in your PRIVATE repository instead.
+let FILE = {}; try { FILE = require('./_secrets.js'); } catch { /* no file: use environment variables only */ }
+const env = (k) => process.env[k] || FILE[k] || '';
+const SB = env('SUPABASE_URL').replace(/\/$/, '');
+const SRV = env('SUPABASE_SERVICE_ROLE_KEY');
+const ANON = env('SUPABASE_ANON_KEY');
+const SITE = (env('SITE_URL') || process.env.URL || '').replace(/\/$/, '');
 
 const SEC_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const json = (status, obj, extra) => ({ statusCode: status, headers: { ...SEC_HEADERS, ...(extra || {}) }, body: JSON.stringify(obj) });
@@ -18,7 +22,7 @@ const authHeader = (t) => (String(t).startsWith('eyJ') ? { Authorization: 'Beare
 async function sb(path, { method = 'GET', body, key = SRV, token, headers } = {}) {
   const res = await fetch(SB + path, {
     method,
-   headers: { apikey: key, ...authHeader(token || key), 'Content-Type': 'application/json', ...(headers || {}) },
+    headers: { apikey: key, ...authHeader(token || key), 'Content-Type': 'application/json', ...(headers || {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
@@ -47,11 +51,11 @@ async function caller(event) {
 }
 
 async function sendBrevo({ to, subject, html }) {
-  const key = process.env.BREVO_API_KEY;
+  const key = env('BREVO_API_KEY');
   if (!key) return { ok: false, error: 'Email is not configured (BREVO_API_KEY missing)' };
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST', headers: { 'api-key': key, 'Content-Type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ sender: { email: process.env.BREVO_SENDER_EMAIL, name: process.env.BREVO_SENDER_NAME || 'EduKIT' }, to: [{ email: to }], subject, htmlContent: html }),
+    body: JSON.stringify({ sender: { email: env('BREVO_SENDER_EMAIL'), name: env('BREVO_SENDER_NAME') || 'EduKIT' }, to: [{ email: to }], subject, htmlContent: html }),
   });
   if (res.ok) return { ok: true };
   let msg = 'Email provider error'; try { msg = (await res.json()).message || msg; } catch { /* ignore */ }
